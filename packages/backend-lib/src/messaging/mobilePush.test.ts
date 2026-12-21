@@ -4,6 +4,7 @@ import { schemaValidateWithErr } from "isomorphic-lib/src/resultHandling/schemaV
 import {
   ChannelType,
   InternalEventType,
+  MobilePushAction,
   MobilePushProviderType,
   SearchDeliveriesResponseItem,
 } from "isomorphic-lib/src/types";
@@ -111,76 +112,94 @@ describe("resolveDeviceTokens", () => {
 });
 
 describe("toFcmMessage", () => {
-  it("maps an Android-only template, re-nesting the flattened fields", () => {
-    const result = toFcmMessage({
-      title: "Hello",
-      body: "World",
-      android: { channelId: "default", priority: "high", ttlSeconds: 60 },
-    });
-    expect(result.isOk()).toBe(true);
-    expect(unwrap(result)).toEqual({
-      notification: { title: "Hello", body: "World" },
-      android: {
-        priority: "high",
-        ttl: 60000,
-        notification: { channelId: "default" },
+  it("puts title, body and image in data with no notification block, as samasyav3 does", () => {
+    const message = unwrap(
+      toFcmMessage({
+        title: "Hello",
+        body: "World",
+        imageUrl: "https://example.com/a.png",
+      }),
+    );
+    expect(message).toEqual({
+      data: {
+        title: "Hello",
+        body: "World",
+        imageURL: "https://example.com/a.png",
+        customAction: "home",
       },
     });
   });
 
-  it("maps an iOS-only template into apns.payload.aps", () => {
-    const result = toFcmMessage({
-      title: "Hello",
-      body: "World",
-      apns: {
-        badge: "3",
-        sound: "default",
-        contentAvailable: true,
-        interruptionLevel: "time-sensitive",
-      },
-    });
-    expect(unwrap(result)).toEqual({
-      notification: { title: "Hello", body: "World" },
-      apns: {
-        payload: {
-          aps: {
-            alert: { title: "Hello", body: "World" },
-            badge: 3,
-            sound: "default",
-            contentAvailable: true,
-            "interruption-level": "time-sensitive",
-          },
-        },
-      },
+  it("sends redirectParams and no customAction for an external redirect", () => {
+    const message = unwrap(
+      toFcmMessage({
+        title: "T",
+        action: MobilePushAction.External,
+        redirectUrl: "https://sayacare.in/offer",
+      }),
+    );
+    expect(message.data).toEqual({
+      title: "T",
+      redirectParams: "https://sayacare.in/offer",
     });
   });
 
-  it("maps a template targeting both platforms", () => {
-    const result = toFcmMessage({
+  it("sends the drug code as params2 for a product page", () => {
+    const message = unwrap(
+      toFcmMessage({
+        title: "T",
+        action: MobilePushAction.ProductPage,
+        drugCode: "D123",
+      }),
+    );
+    expect(message.data).toEqual({
       title: "T",
-      body: "B",
-      imageUrl: "https://example.com/a.png",
-      data: '{"orderId":"123"}',
-      android: { channelId: "orders" },
-      apns: { badge: "1" },
+      customAction: "product_page",
+      params2: "D123",
     });
-    const message = unwrap(result);
-    expect(message.notification).toEqual({
-      title: "T",
-      body: "B",
-      imageUrl: "https://example.com/a.png",
-    });
-    expect(message.data).toEqual({ orderId: "123" });
-    expect(message.android?.notification?.channelId).toEqual("orders");
-    expect(message.apns?.payload?.aps.badge).toEqual(1);
   });
 
-  it("rejects a badge that does not render to a non-negative integer", () => {
-    const result = toFcmMessage({
+  it("drops a drug code or redirect URL the action does not use", () => {
+    const message = unwrap(
+      toFcmMessage({
+        title: "T",
+        action: MobilePushAction.Cart,
+        drugCode: "D123",
+        redirectUrl: "https://sayacare.in/offer",
+      }),
+    );
+    expect(message.data).toEqual({ title: "T", customAction: "cart" });
+  });
+
+  it("rejects an external redirect without a URL and a product page without a drug code", () => {
+    expect(
+      toFcmMessage({ title: "T", action: MobilePushAction.External }).isErr(),
+    ).toBe(true);
+    expect(
+      toFcmMessage({
+        title: "T",
+        action: MobilePushAction.ProductPage,
+      }).isErr(),
+    ).toBe(true);
+  });
+
+  it("merges custom data alongside the app's keys", () => {
+    const message = unwrap(
+      toFcmMessage({ title: "T", data: '{"orderId":"123"}' }),
+    );
+    expect(message.data).toEqual({
+      orderId: "123",
       title: "T",
-      apns: { badge: "not-a-number" },
+      customAction: "home",
     });
-    expect(result.isErr()).toBe(true);
+  });
+
+  it("rejects custom data keys that the template's own fields set", () => {
+    for (const key of ["title", "imageURL", "customAction", "redirectParams"]) {
+      expect(toFcmMessage({ title: "T", data: `{"${key}":"x"}` }).isErr()).toBe(
+        true,
+      );
+    }
   });
 
   it("rejects non-string data values, which FCM does not accept", () => {
@@ -197,9 +216,18 @@ describe("toFcmMessage", () => {
     );
   });
 
-  it("omits an empty notification rather than sending empty strings", () => {
-    const message = unwrap(toFcmMessage({ data: '{"k":"v"}' }));
-    expect(message.notification).toBeUndefined();
+  it("maps Android delivery options without an android.notification block", () => {
+    const message = unwrap(
+      toFcmMessage({
+        title: "T",
+        android: { priority: "high", ttlSeconds: 60, collapseKey: "offers" },
+      }),
+    );
+    expect(message.android).toEqual({
+      priority: "high",
+      ttl: 60000,
+      collapseKey: "offers",
+    });
   });
 });
 
@@ -209,45 +237,60 @@ describe("collect/inflate round trip", () => {
       title: "Hi {{ user.firstName }}",
       body: "Body",
       imageUrl: "{{ user.avatar }}",
-      android: { channelId: "default" },
+      action: MobilePushAction.External,
+      redirectUrl: "https://sayacare.in/{{ user.id }}",
+      android: { collapseKey: "offers" },
     };
     const templates = collectMobilePushTemplates(definition);
     expect(Object.keys(templates).sort()).toEqual([
-      "android.channelId",
+      "android.collapseKey",
       "body",
       "imageUrl",
+      "redirectUrl",
       "title",
     ]);
 
-    // renderLiquid returns "" (not undefined) for an unresolved field; an
-    // unpruned imageUrl:"" would reach FCM as messaging/invalid-argument.
+    // renderLiquid returns "" (not undefined) for an unresolved field.
     const inflated = inflateMobilePushTemplates(
       {
         title: "Hi Matt",
         body: "Body",
         imageUrl: "",
-        "android.channelId": "default",
+        redirectUrl: "https://sayacare.in/u1",
+        "android.collapseKey": "offers",
       },
       definition,
     );
     expect(inflated.title).toEqual("Hi Matt");
     expect(inflated.imageUrl).toBeUndefined();
-    expect(inflated.android).toEqual({ channelId: "default" });
+    expect(inflated.redirectUrl).toEqual("https://sayacare.in/u1");
+    expect(inflated.android).toEqual({ collapseKey: "offers" });
   });
 
   it("carries non-string literals through without rendering them", () => {
     const definition = {
       title: "T",
+      action: MobilePushAction.Referral,
       android: { priority: "high" as const, ttlSeconds: 30 },
-      apns: { contentAvailable: true, mutableContent: false },
     };
     const inflated = inflateMobilePushTemplates({ title: "T" }, definition);
+    expect(inflated.action).toEqual(MobilePushAction.Referral);
     expect(inflated.android).toEqual({ priority: "high", ttlSeconds: 30 });
-    // An explicit `false` is kept: it is a deliberate author choice and a valid
-    // FCM value. Only empty strings and nullish values are pruned.
-    expect(inflated.apns).toEqual({
-      contentAvailable: true,
-      mutableContent: false,
+  });
+
+  it("ignores display fields left on templates saved before the data-only switch", () => {
+    const legacy = {
+      title: "T",
+      android: { channelId: "default", priority: "high" as const },
+      apns: { badge: "1", sound: "default" },
+    };
+    const rendered = { title: "T", "android.channelId": "default" };
+    const message = unwrap(
+      toFcmMessage(inflateMobilePushTemplates(rendered, legacy)),
+    );
+    expect(message).toEqual({
+      data: { title: "T", customAction: "home" },
+      android: { priority: "high" },
     });
   });
 });
@@ -282,7 +325,9 @@ describe("mobile push deliveries", () => {
       failureCount: 1,
       title: "Hello",
       body: "World",
-      android: { channelId: "default" },
+      action: MobilePushAction.External,
+      redirectUrl: "https://sayacare.in/offer",
+      android: { priority: "high" },
     };
 
     // Shaped exactly as parseSearchDeliveryRow builds it.

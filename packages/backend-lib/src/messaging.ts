@@ -2529,13 +2529,13 @@ export async function sendMobilePush(
     messageTemplateDefinition,
   );
 
-  if (!contents.title && !contents.body && !contents.data) {
+  // The app builds the notification it shows from these two.
+  if (!contents.title && !contents.body) {
     return err({
       type: InternalEventType.BadWorkspaceConfiguration,
       variant: {
         type: BadWorkspaceConfigurationType.MessageTemplateMisconfigured,
-        message:
-          "mobile push template must render a title, body, or data payload",
+        message: "mobile push template must render a title or body",
       },
     });
   }

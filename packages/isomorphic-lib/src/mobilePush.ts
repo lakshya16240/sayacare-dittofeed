@@ -3,6 +3,7 @@ import { Static, Type } from "@sinclair/typebox";
 import { jsonParseSafe } from "./resultHandling/schemaValidation";
 import {
   ChannelType,
+  MobilePushAction,
   MobilePushProviderType,
   MobilePushTemplateResource,
 } from "./types";
@@ -22,8 +23,10 @@ export function defaultMobilePushDefinition(): MobilePushTemplateResource {
     title: "New message",
     body: "Hi {{ user.firstName | default: 'there' }}, you have an update.",
     identifierKey: DEFAULT_DEVICE_TOKEN_IDENTIFIER,
+    action: MobilePushAction.Home,
+    // Normal-priority data messages are held while the phone dozes.
     android: {
-      channelId: "default",
+      priority: "high",
     },
   };
 }
@@ -50,9 +53,26 @@ export function isMobilePushProviderType(
   return MobilePushProviderTypeSet.has(s);
 }
 
+const MobilePushActionSet = new Set<string>(Object.values(MobilePushAction));
+
+export function isMobilePushAction(s: unknown): s is MobilePushAction {
+  if (typeof s !== "string") return false;
+  return MobilePushActionSet.has(s);
+}
+
 // FCM rejects these outright in the data payload.
 const RESERVED_DATA_KEYS = new Set(["from", "notification", "message_type"]);
 const RESERVED_DATA_PREFIXES = ["google", "gcm"];
+
+// The data keys the Saya app reads, filled from the template's own fields.
+const APP_DATA_KEYS = new Set([
+  "title",
+  "body",
+  "imageURL",
+  "customAction",
+  "params2",
+  "redirectParams",
+]);
 
 /**
  * Validates a mobile push template's `data` field, which is authored as a JSON
@@ -76,6 +96,9 @@ export function validateMobilePushData(data: string): string | null {
     }
     if (RESERVED_DATA_KEYS.has(key)) {
       return `"${key}" is reserved by FCM and cannot be used as a data key.`;
+    }
+    if (APP_DATA_KEYS.has(key)) {
+      return `"${key}" is set from the template's own fields and cannot be used in Custom Data.`;
     }
     const lowered = key.toLowerCase();
     if (RESERVED_DATA_PREFIXES.some((p) => lowered.startsWith(p))) {

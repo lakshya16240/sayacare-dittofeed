@@ -8,20 +8,19 @@ import {
   AccordionSummary,
   Autocomplete,
   Chip,
-  FormControlLabel,
   MenuItem,
   Stack,
-  Switch,
   TextField,
   Typography,
   useTheme,
 } from "@mui/material";
 import ReactCodeMirror from "@uiw/react-codemirror";
+import { isMobilePushAction } from "isomorphic-lib/src/mobilePush";
 import {
   ChannelType,
   CompletionStatus,
+  MobilePushAction,
   MobilePushAndroidConfig,
-  MobilePushApnsConfig,
   RenderMessageTemplateRequestContents,
   RenderMessageTemplateType,
   UserPropertyDefinitionType,
@@ -46,12 +45,14 @@ function fieldToReadable(field: string) {
       return "Body";
     case "imageUrl":
       return "Image URL";
+    case "drugCode":
+      return "Drug Code";
+    case "redirectUrl":
+      return "Redirect URL";
     case "data":
       return "Custom Data";
-    case "android.channelId":
-      return "Android Channel ID";
-    case "apns.badge":
-      return "iOS Badge";
+    case "android.collapseKey":
+      return "Android Collapse Key";
     default:
       return null;
   }
@@ -80,6 +81,19 @@ const draftToPreview: DraftToPreview = (definition) => {
       value: definition.imageUrl,
     };
   }
+  // Rendered only to surface their liquid errors; the preview does not show them.
+  if (definition.drugCode) {
+    contents.drugCode = {
+      type: RenderMessageTemplateType.PlainText,
+      value: definition.drugCode,
+    };
+  }
+  if (definition.redirectUrl) {
+    contents.redirectUrl = {
+      type: RenderMessageTemplateType.PlainText,
+      value: definition.redirectUrl,
+    };
+  }
   return contents;
 };
 
@@ -98,24 +112,18 @@ function patchAndroid(
   });
 }
 
-function patchApns(setDraft: SetDraft, patch: Partial<MobilePushApnsConfig>) {
-  setDraft((defn) => {
-    if (defn.type !== ChannelType.MobilePush) {
-      return defn;
-    }
-    defn.apns = { ...(defn.apns ?? {}), ...patch };
-    return defn;
-  });
-}
-
 const ANDROID_PRIORITIES = ["normal", "high"] as const;
 
-const INTERRUPTION_LEVELS = [
-  "passive",
-  "active",
-  "time-sensitive",
-  "critical",
-] as const;
+const ACTION_LABELS: Record<MobilePushAction, string> = {
+  [MobilePushAction.Home]: "Home",
+  [MobilePushAction.Cart]: "Cart",
+  [MobilePushAction.UploadPrescriptions]: "Upload Prescriptions",
+  [MobilePushAction.MyPrescriptions]: "My Prescriptions",
+  [MobilePushAction.ProductPage]: "Product Page",
+  [MobilePushAction.Referral]: "Referral",
+  [MobilePushAction.Category]: "Category",
+  [MobilePushAction.External]: "External Redirect",
+};
 
 // Narrow a Select's string value back to the union. `find` yields undefined for
 // the empty "Default" option, which is exactly what should be stored.
@@ -123,12 +131,6 @@ function parseAndroidPriority(
   value: string,
 ): MobilePushAndroidConfig["priority"] {
   return ANDROID_PRIORITIES.find((p) => p === value);
-}
-
-function parseInterruptionLevel(
-  value: string,
-): MobilePushApnsConfig["interruptionLevel"] {
-  return INTERRUPTION_LEVELS.find((l) => l === value);
 }
 
 function countSet(obj: object | undefined): number {
@@ -299,7 +301,6 @@ export default function MobilePushEditor({
               label="Image URL"
               fullWidth
               disabled={disabled}
-              helperText="On iOS, images require a Notification Service Extension in your app."
               value={draft.imageUrl ?? ""}
               onChange={(e) => {
                 setDraft((defn) => {
@@ -311,18 +312,77 @@ export default function MobilePushEditor({
                 });
               }}
             />
+            <TextField
+              select
+              label="On Tap"
+              fullWidth
+              disabled={disabled}
+              value={draft.action ?? MobilePushAction.Home}
+              onChange={(e) => {
+                const action = isMobilePushAction(e.target.value)
+                  ? e.target.value
+                  : undefined;
+                setDraft((defn) => {
+                  if (defn.type !== ChannelType.MobilePush) {
+                    return defn;
+                  }
+                  defn.action = action;
+                  if (action !== MobilePushAction.ProductPage) {
+                    defn.drugCode = undefined;
+                  }
+                  if (action !== MobilePushAction.External) {
+                    defn.redirectUrl = undefined;
+                  }
+                  return defn;
+                });
+              }}
+            >
+              {Object.values(MobilePushAction).map((action) => (
+                <MenuItem key={action} value={action}>
+                  {ACTION_LABELS[action]}
+                </MenuItem>
+              ))}
+            </TextField>
+            {draft.action === MobilePushAction.ProductPage && (
+              <TextField
+                label="Drug Code"
+                fullWidth
+                required
+                disabled={disabled}
+                error={!draft.drugCode}
+                value={draft.drugCode ?? ""}
+                onChange={(e) => {
+                  setDraft((defn) => {
+                    if (defn.type !== ChannelType.MobilePush) {
+                      return defn;
+                    }
+                    defn.drugCode = e.target.value;
+                    return defn;
+                  });
+                }}
+              />
+            )}
+            {draft.action === MobilePushAction.External && (
+              <TextField
+                label="Redirect URL"
+                fullWidth
+                required
+                disabled={disabled}
+                error={!draft.redirectUrl}
+                value={draft.redirectUrl ?? ""}
+                onChange={(e) => {
+                  setDraft((defn) => {
+                    if (defn.type !== ChannelType.MobilePush) {
+                      return defn;
+                    }
+                    defn.redirectUrl = e.target.value;
+                    return defn;
+                  });
+                }}
+              />
+            )}
 
             <AdvancedSection label="Android" count={countSet(draft.android)}>
-              <TextField
-                label="Notification Channel ID"
-                fullWidth
-                disabled={disabled}
-                helperText="Must match a NotificationChannel created by your app on Android 8+."
-                value={draft.android?.channelId ?? ""}
-                onChange={(e) =>
-                  patchAndroid(setDraft, { channelId: e.target.value })
-                }
-              />
               <TextField
                 select
                 label="Priority"
@@ -363,133 +423,6 @@ export default function MobilePushEditor({
                   patchAndroid(setDraft, { collapseKey: e.target.value })
                 }
               />
-              <TextField
-                label="Icon"
-                fullWidth
-                disabled={disabled}
-                value={draft.android?.icon ?? ""}
-                onChange={(e) =>
-                  patchAndroid(setDraft, { icon: e.target.value })
-                }
-              />
-              <TextField
-                label="Color"
-                fullWidth
-                disabled={disabled}
-                helperText="#rrggbb"
-                value={draft.android?.color ?? ""}
-                onChange={(e) =>
-                  patchAndroid(setDraft, { color: e.target.value })
-                }
-              />
-              <TextField
-                label="Tag"
-                fullWidth
-                disabled={disabled}
-                value={draft.android?.tag ?? ""}
-                onChange={(e) =>
-                  patchAndroid(setDraft, { tag: e.target.value })
-                }
-              />
-              <TextField
-                label="Click Action"
-                fullWidth
-                disabled={disabled}
-                value={draft.android?.clickAction ?? ""}
-                onChange={(e) =>
-                  patchAndroid(setDraft, { clickAction: e.target.value })
-                }
-              />
-            </AdvancedSection>
-
-            <AdvancedSection label="iOS (APNs)" count={countSet(draft.apns)}>
-              <TextField
-                label="Subtitle"
-                fullWidth
-                disabled={disabled}
-                value={draft.apns?.subtitle ?? ""}
-                onChange={(e) =>
-                  patchApns(setDraft, { subtitle: e.target.value })
-                }
-              />
-              <TextField
-                label="Badge"
-                fullWidth
-                disabled={disabled}
-                helperText="A number, or liquid resolving to one, e.g. {{ user.unreadCount }}"
-                value={draft.apns?.badge ?? ""}
-                onChange={(e) => patchApns(setDraft, { badge: e.target.value })}
-              />
-              <TextField
-                label="Sound"
-                fullWidth
-                disabled={disabled}
-                value={draft.apns?.sound ?? ""}
-                onChange={(e) => patchApns(setDraft, { sound: e.target.value })}
-              />
-              <TextField
-                label="Thread ID"
-                fullWidth
-                disabled={disabled}
-                helperText="Groups related notifications together."
-                value={draft.apns?.threadId ?? ""}
-                onChange={(e) =>
-                  patchApns(setDraft, { threadId: e.target.value })
-                }
-              />
-              <TextField
-                label="Category"
-                fullWidth
-                disabled={disabled}
-                value={draft.apns?.category ?? ""}
-                onChange={(e) =>
-                  patchApns(setDraft, { category: e.target.value })
-                }
-              />
-              <TextField
-                select
-                label="Interruption Level"
-                fullWidth
-                disabled={disabled}
-                value={draft.apns?.interruptionLevel ?? ""}
-                onChange={(e) =>
-                  patchApns(setDraft, {
-                    interruptionLevel: parseInterruptionLevel(e.target.value),
-                  })
-                }
-              >
-                <MenuItem value="">Default</MenuItem>
-                <MenuItem value="passive">Passive</MenuItem>
-                <MenuItem value="active">Active</MenuItem>
-                <MenuItem value="time-sensitive">Time Sensitive</MenuItem>
-                <MenuItem value="critical">Critical</MenuItem>
-              </TextField>
-              <FormControlLabel
-                control={
-                  <Switch
-                    disabled={disabled}
-                    checked={draft.apns?.contentAvailable ?? false}
-                    onChange={(e) =>
-                      patchApns(setDraft, {
-                        contentAvailable: e.target.checked,
-                      })
-                    }
-                  />
-                }
-                label="Content Available (background delivery)"
-              />
-              <FormControlLabel
-                control={
-                  <Switch
-                    disabled={disabled}
-                    checked={draft.apns?.mutableContent ?? false}
-                    onChange={(e) =>
-                      patchApns(setDraft, { mutableContent: e.target.checked })
-                    }
-                  />
-                }
-                label="Mutable Content (required for images)"
-              />
             </AdvancedSection>
 
             <AdvancedSection
@@ -497,8 +430,9 @@ export default function MobilePushEditor({
               count={draft.data ? 1 : 0}
             >
               <Typography variant="caption" color="text.secondary">
-                A JSON object delivered alongside the notification. FCM requires
-                every value to be a string.
+                Extra keys for the app, merged into the push. Every value must
+                be a string. title, body, imageURL, customAction, params2 and
+                redirectParams come from the fields above.
               </Typography>
               <ReactCodeMirror
                 value={draft.data ?? ""}

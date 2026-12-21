@@ -4,7 +4,7 @@ import {
   validateMobilePushData,
 } from "isomorphic-lib/src/mobilePush";
 import { jsonParseSafe } from "isomorphic-lib/src/resultHandling/schemaValidation";
-import { MobilePushContents } from "isomorphic-lib/src/types";
+import { MobilePushAction, MobilePushContents } from "isomorphic-lib/src/types";
 import { err, ok, Result } from "neverthrow";
 
 export { DEFAULT_MAX_DEVICES };
@@ -149,61 +149,53 @@ function pruneEmpty<T extends Record<string, unknown>>(
 }
 
 /**
- * Maps a rendered template into an FCM message. Pure; performs no I/O.
- *
- * The template's author-facing shape is flattened (e.g. `android.channelId`);
- * this is where it is re-nested into FCM's wire format.
+ * Maps a rendered template into the data-only message the Saya app reads, the
+ * same shape samasyav3 sends. Pure; performs no I/O.
  */
 export function toFcmMessage(
   contents: RenderedContents,
 ): Result<Omit<MulticastMessage, "tokens">, Error> {
-  const { title, body, imageUrl, data, apns, android } = contents;
+  const { title, body, imageUrl, drugCode, redirectUrl, data, android } =
+    contents;
+  const action = contents.action ?? MobilePushAction.Home;
 
-  let parsedData: Record<string, string> | undefined;
+  if (action === MobilePushAction.ProductPage && !drugCode) {
+    return err(new Error("the Product Page action needs a drug code"));
+  }
+  if (action === MobilePushAction.External && !redirectUrl) {
+    return err(new Error("the External Redirect action needs a redirect URL"));
+  }
+
+  const messageData: Record<string, string> = {};
   if (data) {
     const validationError = validateMobilePushData(data);
     if (validationError) {
       return err(new Error(validationError));
     }
     // Shape is already guaranteed by validateMobilePushData above.
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-    parsedData = jsonParseSafe(data).unwrapOr({}) as Record<string, string>;
-    if (Object.keys(parsedData).length === 0) {
-      parsedData = undefined;
+    Object.assign(messageData, jsonParseSafe(data).unwrapOr({}));
+  }
+
+  // samasyav3 never sends customAction alongside redirectParams, nor an empty
+  // value for any key.
+  const appData: Record<string, string | undefined> = {
+    title,
+    body,
+    imageURL: imageUrl,
+    customAction: action === MobilePushAction.External ? undefined : action,
+    params2: action === MobilePushAction.ProductPage ? drugCode : undefined,
+    redirectParams:
+      action === MobilePushAction.External ? redirectUrl : undefined,
+  };
+  for (const [key, value] of Object.entries(appData)) {
+    if (value) {
+      messageData[key] = value;
     }
   }
 
-  let badge: number | undefined;
-  if (apns?.badge) {
-    const parsedBadge = Number.parseInt(apns.badge, 10);
-    if (Number.isNaN(parsedBadge) || parsedBadge < 0) {
-      return err(
-        new Error(
-          `apns.badge must render to a non-negative integer, got "${apns.badge}"`,
-        ),
-      );
-    }
-    badge = parsedBadge;
-  }
-
-  const message: Omit<MulticastMessage, "tokens"> = {};
-
-  const notification = pruneEmpty({ title, body, imageUrl });
-  if (notification) {
-    message.notification = notification;
-  }
-  if (parsedData) {
-    message.data = parsedData;
-  }
+  const message: Omit<MulticastMessage, "tokens"> = { data: messageData };
 
   if (android) {
-    const androidNotification = pruneEmpty({
-      channelId: android.channelId,
-      icon: android.icon,
-      color: android.color,
-      tag: android.tag,
-      clickAction: android.clickAction,
-    });
     const androidConfig = pruneEmpty({
       collapseKey: android.collapseKey,
       priority: android.priority,
@@ -211,29 +203,9 @@ export function toFcmMessage(
         android.ttlSeconds !== undefined
           ? android.ttlSeconds * 1000
           : undefined,
-      notification: androidNotification,
     });
     if (androidConfig) {
       message.android = androidConfig;
-    }
-  }
-
-  if (apns) {
-    const alert = pruneEmpty({ title, subtitle: apns.subtitle, body });
-    const aps = pruneEmpty({
-      alert,
-      badge,
-      sound: apns.sound,
-      contentAvailable: apns.contentAvailable,
-      mutableContent: apns.mutableContent,
-      category: apns.category,
-      threadId: apns.threadId,
-      // No camelCase equivalent in the SDK's Aps type; these go through its
-      // index signature as the literal APNs wire keys.
-      "interruption-level": apns.interruptionLevel,
-    });
-    if (aps) {
-      message.apns = { payload: { aps } };
     }
   }
 
@@ -242,7 +214,7 @@ export function toFcmMessage(
 
 // Flattens the liquid-bearing string fields of a template into the dotted-key
 // dictionary renderValues expects, so a liquid error reports a field name like
-// "android.channelId".
+// "android.collapseKey".
 export function collectMobilePushTemplates(
   definition: RenderedContents,
 ): Record<string, { contents: string }> {
@@ -256,20 +228,10 @@ export function collectMobilePushTemplates(
   add("title", definition.title);
   add("body", definition.body);
   add("imageUrl", definition.imageUrl);
+  add("drugCode", definition.drugCode);
+  add("redirectUrl", definition.redirectUrl);
   add("data", definition.data);
-
-  add("android.channelId", definition.android?.channelId);
   add("android.collapseKey", definition.android?.collapseKey);
-  add("android.icon", definition.android?.icon);
-  add("android.color", definition.android?.color);
-  add("android.tag", definition.android?.tag);
-  add("android.clickAction", definition.android?.clickAction);
-
-  add("apns.subtitle", definition.apns?.subtitle);
-  add("apns.badge", definition.apns?.badge);
-  add("apns.sound", definition.apns?.sound);
-  add("apns.threadId", definition.apns?.threadId);
-  add("apns.category", definition.apns?.category);
 
   return templates;
 }
@@ -278,8 +240,7 @@ export function collectMobilePushTemplates(
  * Rebuilds structured contents from renderValues' flat output.
  *
  * Empty strings are dropped, because renderLiquid returns "" (not undefined)
- * for an absent template -- an unpruned `imageUrl: ""` reaches FCM as
- * messaging/invalid-argument.
+ * for an absent template.
  */
 export function inflateMobilePushTemplates(
   rendered: Record<string, string>,
@@ -291,36 +252,22 @@ export function inflateMobilePushTemplates(
   };
 
   const android = pruneEmpty({
-    channelId: get("android.channelId"),
     collapseKey: get("android.collapseKey"),
-    icon: get("android.icon"),
-    color: get("android.color"),
-    tag: get("android.tag"),
-    clickAction: get("android.clickAction"),
     // Non-string fields are literals, never liquid-rendered.
     priority: definition.android?.priority,
     ttlSeconds: definition.android?.ttlSeconds,
-  });
-
-  const apns = pruneEmpty({
-    subtitle: get("apns.subtitle"),
-    badge: get("apns.badge"),
-    sound: get("apns.sound"),
-    threadId: get("apns.threadId"),
-    category: get("apns.category"),
-    contentAvailable: definition.apns?.contentAvailable,
-    mutableContent: definition.apns?.mutableContent,
-    interruptionLevel: definition.apns?.interruptionLevel,
   });
 
   return {
     title: get("title"),
     body: get("body"),
     imageUrl: get("imageUrl"),
+    action: definition.action,
+    drugCode: get("drugCode"),
+    redirectUrl: get("redirectUrl"),
     data: get("data"),
     identifierKey: definition.identifierKey,
     ...(android ? { android } : {}),
-    ...(apns ? { apns } : {}),
   };
 }
 

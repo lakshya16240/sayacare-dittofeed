@@ -1799,51 +1799,51 @@ export const EmailConfiguration = Type.Composite([
 
 export type EmailConfiguration = Static<typeof EmailConfiguration>;
 
-// Flattened view of FCM's ApnsConfig. The wire format nests the interesting
-// fields under apns.payload.aps using kebab-case keys, which is hostile to
-// template authors; toFcmMessage re-nests them at send time.
-export const MobilePushApnsConfig = Type.Object({
-  subtitle: Type.Optional(Type.String()),
-  // String rather than integer so it can be liquid-templated, e.g.
-  // "{{ user.unreadCount }}". Parsed to an integer at send time.
-  badge: Type.Optional(Type.String()),
-  sound: Type.Optional(Type.String()),
-  threadId: Type.Optional(Type.String()),
-  category: Type.Optional(Type.String()),
-  contentAvailable: Type.Optional(Type.Boolean()),
-  mutableContent: Type.Optional(Type.Boolean()),
-  interruptionLevel: Type.Optional(
-    Type.Union([
-      Type.Literal("passive"),
-      Type.Literal("active"),
-      Type.Literal("time-sensitive"),
-      Type.Literal("critical"),
-    ]),
-  ),
-});
-
-export type MobilePushApnsConfig = Static<typeof MobilePushApnsConfig>;
-
-// Flattened view of FCM's AndroidConfig + AndroidNotification.
+// AndroidConfig only. Any AndroidNotification field (channel, icon, click
+// action...) makes FCM display the push itself, bypassing the Saya app's
+// handler and so its tap routing.
 export const MobilePushAndroidConfig = Type.Object({
-  channelId: Type.Optional(Type.String()),
   priority: Type.Optional(
     Type.Union([Type.Literal("normal"), Type.Literal("high")]),
   ),
   collapseKey: Type.Optional(Type.String()),
   ttlSeconds: Type.Optional(Type.Integer({ minimum: 0 })),
-  icon: Type.Optional(Type.String()),
-  color: Type.Optional(Type.String()),
-  tag: Type.Optional(Type.String()),
-  clickAction: Type.Optional(Type.String()),
 });
 
 export type MobilePushAndroidConfig = Static<typeof MobilePushAndroidConfig>;
+
+// The tap targets the Saya app routes on, as samasyav3 offers them. The values
+// are the app's `customAction` strings and cannot change independently of it.
+export enum MobilePushAction {
+  Home = "home",
+  Cart = "cart",
+  UploadPrescriptions = "upload_prescriptions",
+  MyPrescriptions = "myprescriptions",
+  ProductPage = "product_page",
+  Referral = "referral",
+  Category = "category",
+  External = "external",
+}
 
 export const MobilePushContents = Type.Object({
   title: Type.Optional(Type.String()),
   body: Type.Optional(Type.String()),
   imageUrl: Type.Optional(Type.String()),
+  action: Type.Optional(
+    Type.Enum(MobilePushAction, {
+      description: "Where a tap takes the user. Defaults to 'home'.",
+    }),
+  ),
+  drugCode: Type.Optional(
+    Type.String({
+      description: "Product to open when action is 'product_page'.",
+    }),
+  ),
+  redirectUrl: Type.Optional(
+    Type.String({
+      description: "URL to open when action is 'external'.",
+    }),
+  ),
   // A JSON object literal rather than a Record, because
   // RenderMessageTemplateRequestContents is a flat Record<string, Content> and
   // so can only preview flat string fields. Validated to parse into a
@@ -1867,7 +1867,6 @@ export const MobilePushContents = Type.Object({
         "first. Defaults to 10.",
     }),
   ),
-  apns: Type.Optional(MobilePushApnsConfig),
   android: Type.Optional(MobilePushAndroidConfig),
 });
 
