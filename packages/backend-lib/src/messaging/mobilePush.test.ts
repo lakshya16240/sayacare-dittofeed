@@ -1,4 +1,7 @@
-import { DEVICE_REGISTERED_EVENT } from "isomorphic-lib/src/mobilePush";
+import {
+  DEVICE_REGISTERED_EVENT,
+  toAnalyticsLabel,
+} from "isomorphic-lib/src/mobilePush";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { schemaValidateWithErr } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import {
@@ -216,6 +219,22 @@ describe("toFcmMessage", () => {
     );
   });
 
+  it("sends the analytics label as fcmOptions.analyticsLabel", () => {
+    const message = unwrap(
+      toFcmMessage({ title: "T", analyticsLabel: "Cart_reminder" }),
+    );
+    expect(message.fcmOptions).toEqual({ analyticsLabel: "Cart_reminder" });
+  });
+
+  it("rejects an analytics label FCM would refuse", () => {
+    expect(
+      toFcmMessage({ title: "T", analyticsLabel: "Need Help" }).isErr(),
+    ).toBe(true);
+    expect(
+      toFcmMessage({ title: "T", analyticsLabel: "x".repeat(51) }).isErr(),
+    ).toBe(true);
+  });
+
   it("maps Android delivery options without an android.notification block", () => {
     const message = unwrap(
       toFcmMessage({
@@ -228,6 +247,20 @@ describe("toFcmMessage", () => {
       ttl: 60000,
       collapseKey: "offers",
     });
+  });
+});
+
+describe("toAnalyticsLabel", () => {
+  it("turns a template name into a label FCM accepts", () => {
+    expect(toAnalyticsLabel("Cart reminder 🛒")).toEqual("Cart_reminder");
+    expect(toAnalyticsLabel("  Diwali  sale - 20%  ")).toEqual(
+      "Diwali_sale_-_20%",
+    );
+    expect(toAnalyticsLabel("a".repeat(60))).toHaveLength(50);
+  });
+
+  it("gives no label when nothing in the name is allowed", () => {
+    expect(toAnalyticsLabel("दवाई 💊")).toBeUndefined();
   });
 });
 

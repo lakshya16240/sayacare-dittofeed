@@ -9,6 +9,7 @@ import { CHANNEL_IDENTIFIERS } from "isomorphic-lib/src/channels";
 import { MESSAGE_ID_HEADER, SecretNames } from "isomorphic-lib/src/constants";
 import { isWorkspaceWideProvider } from "isomorphic-lib/src/email";
 import { messageTemplateDraftToDefinition } from "isomorphic-lib/src/messageTemplates";
+import { toAnalyticsLabel } from "isomorphic-lib/src/mobilePush";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import {
   jsonParseSafe,
@@ -449,6 +450,7 @@ async function getSendMessageModels({
   Result<
     {
       messageTemplateDefinition: MessageTemplateResourceDefinition;
+      messageTemplateName: string;
       subscriptionGroupSecret: string | null;
     },
     MessageSendFailure
@@ -533,6 +535,7 @@ async function getSendMessageModels({
   }
   return ok({
     messageTemplateDefinition,
+    messageTemplateName: messageTemplate.name,
     subscriptionGroupSecret: subscriptionGroupSecret?.value ?? null,
   });
 }
@@ -2461,7 +2464,8 @@ export async function sendMobilePush(
   if (getSendModelsResult.isErr()) {
     return err(getSendModelsResult.error);
   }
-  const { messageTemplateDefinition } = getSendModelsResult.value;
+  const { messageTemplateDefinition, messageTemplateName } =
+    getSendModelsResult.value;
 
   if (messageTemplateDefinition.type !== ChannelType.MobilePush) {
     return err({
@@ -2524,10 +2528,15 @@ export async function sendMobilePush(
       },
     });
   }
-  const contents = inflateMobilePushTemplates(
+  const inflated = inflateMobilePushTemplates(
     renderedValuesResult.value,
     messageTemplateDefinition,
   );
+  const contents = {
+    ...inflated,
+    analyticsLabel:
+      inflated.analyticsLabel ?? toAnalyticsLabel(messageTemplateName),
+  };
 
   // The app builds the notification it shows from these two.
   if (!contents.title && !contents.body) {

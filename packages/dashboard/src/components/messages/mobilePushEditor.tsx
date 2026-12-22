@@ -15,7 +15,10 @@ import {
   useTheme,
 } from "@mui/material";
 import ReactCodeMirror from "@uiw/react-codemirror";
-import { isMobilePushAction } from "isomorphic-lib/src/mobilePush";
+import {
+  FCM_ANALYTICS_LABEL_REGEX,
+  isMobilePushAction,
+} from "isomorphic-lib/src/mobilePush";
 import {
   ChannelType,
   CompletionStatus,
@@ -49,6 +52,8 @@ function fieldToReadable(field: string) {
       return "Drug Code";
     case "redirectUrl":
       return "Redirect URL";
+    case "analyticsLabel":
+      return "Analytics Label";
     case "data":
       return "Custom Data";
     case "android.collapseKey":
@@ -92,6 +97,12 @@ const draftToPreview: DraftToPreview = (definition) => {
     contents.redirectUrl = {
       type: RenderMessageTemplateType.PlainText,
       value: definition.redirectUrl,
+    };
+  }
+  if (definition.analyticsLabel) {
+    contents.analyticsLabel = {
+      type: RenderMessageTemplateType.PlainText,
+      value: definition.analyticsLabel,
     };
   }
   return contents;
@@ -381,6 +392,26 @@ export default function MobilePushEditor({
                 }}
               />
             )}
+            <TextField
+              label="Analytics Label"
+              fullWidth
+              disabled={disabled}
+              error={
+                !!draft.analyticsLabel &&
+                !FCM_ANALYTICS_LABEL_REGEX.test(draft.analyticsLabel)
+              }
+              helperText="Groups this push in Firebase's delivery reports. Letters, digits and - _ . ~ % only, up to 50. Leave empty to use the template name."
+              value={draft.analyticsLabel ?? ""}
+              onChange={(e) => {
+                setDraft((defn) => {
+                  if (defn.type !== ChannelType.MobilePush) {
+                    return defn;
+                  }
+                  defn.analyticsLabel = e.target.value;
+                  return defn;
+                });
+              }}
+            />
 
             <AdvancedSection label="Android" count={countSet(draft.android)}>
               <TextField

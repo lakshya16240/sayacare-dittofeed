@@ -1844,6 +1844,14 @@ export const MobilePushContents = Type.Object({
       description: "URL to open when action is 'external'.",
     }),
   ),
+  analyticsLabel: Type.Optional(
+    Type.String({
+      description:
+        "fcmOptions.analyticsLabel, which groups deliveries in Firebase's " +
+        "reports. Defaults to the template name with the characters FCM " +
+        "rejects removed.",
+    }),
+  ),
   // A JSON object literal rather than a Record, because
   // RenderMessageTemplateRequestContents is a flat Record<string, Content> and
   // so can only preview flat string fields. Validated to parse into a

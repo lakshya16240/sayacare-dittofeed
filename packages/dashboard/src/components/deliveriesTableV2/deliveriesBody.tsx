@@ -858,6 +858,7 @@ export function useDeliveryBodyState({
                 action: variant.action,
                 drugCode: variant.drugCode,
                 redirectUrl: variant.redirectUrl,
+                analyticsLabel: variant.analyticsLabel,
                 data: variant.data,
                 android: variant.android,
                 sentCount: variant.sentCount,

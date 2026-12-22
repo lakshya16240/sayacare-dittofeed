@@ -60,6 +60,18 @@ export function isMobilePushAction(s: unknown): s is MobilePushAction {
   return MobilePushActionSet.has(s);
 }
 
+// FCM's documented format for fcmOptions.analyticsLabel.
+export const FCM_ANALYTICS_LABEL_REGEX = /^[a-zA-Z0-9\-_.~%]{1,50}$/;
+
+export function toAnalyticsLabel(templateName: string): string | undefined {
+  const label = templateName
+    .replace(/[^a-zA-Z0-9\-_.~%\s]/g, "")
+    .trim()
+    .replace(/\s+/g, "_")
+    .slice(0, 50);
+  return label === "" ? undefined : label;
+}
+
 // FCM rejects these outright in the data payload.
 const RESERVED_DATA_KEYS = new Set(["from", "notification", "message_type"]);
 const RESERVED_DATA_PREFIXES = ["google", "gcm"];

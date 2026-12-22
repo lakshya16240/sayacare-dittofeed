@@ -1,6 +1,7 @@
 import { MulticastMessage } from "firebase-admin/messaging";
 import {
   DEFAULT_MAX_DEVICES,
+  FCM_ANALYTICS_LABEL_REGEX,
   validateMobilePushData,
 } from "isomorphic-lib/src/mobilePush";
 import { jsonParseSafe } from "isomorphic-lib/src/resultHandling/schemaValidation";
@@ -155,8 +156,16 @@ function pruneEmpty<T extends Record<string, unknown>>(
 export function toFcmMessage(
   contents: RenderedContents,
 ): Result<Omit<MulticastMessage, "tokens">, Error> {
-  const { title, body, imageUrl, drugCode, redirectUrl, data, android } =
-    contents;
+  const {
+    title,
+    body,
+    imageUrl,
+    drugCode,
+    redirectUrl,
+    analyticsLabel,
+    data,
+    android,
+  } = contents;
   const action = contents.action ?? MobilePushAction.Home;
 
   if (action === MobilePushAction.ProductPage && !drugCode) {
@@ -164,6 +173,13 @@ export function toFcmMessage(
   }
   if (action === MobilePushAction.External && !redirectUrl) {
     return err(new Error("the External Redirect action needs a redirect URL"));
+  }
+  if (analyticsLabel && !FCM_ANALYTICS_LABEL_REGEX.test(analyticsLabel)) {
+    return err(
+      new Error(
+        `analytics label must be 1-50 letters, digits or - _ . ~ %, got "${analyticsLabel}"`,
+      ),
+    );
   }
 
   const messageData: Record<string, string> = {};
@@ -194,6 +210,9 @@ export function toFcmMessage(
   }
 
   const message: Omit<MulticastMessage, "tokens"> = { data: messageData };
+  if (analyticsLabel) {
+    message.fcmOptions = { analyticsLabel };
+  }
 
   if (android) {
     const androidConfig = pruneEmpty({
@@ -230,6 +249,7 @@ export function collectMobilePushTemplates(
   add("imageUrl", definition.imageUrl);
   add("drugCode", definition.drugCode);
   add("redirectUrl", definition.redirectUrl);
+  add("analyticsLabel", definition.analyticsLabel);
   add("data", definition.data);
   add("android.collapseKey", definition.android?.collapseKey);
 
@@ -265,6 +285,7 @@ export function inflateMobilePushTemplates(
     action: definition.action,
     drugCode: get("drugCode"),
     redirectUrl: get("redirectUrl"),
+    analyticsLabel: get("analyticsLabel"),
     data: get("data"),
     identifierKey: definition.identifierKey,
     ...(android ? { android } : {}),
