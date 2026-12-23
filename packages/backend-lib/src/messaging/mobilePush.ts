@@ -151,10 +151,12 @@ function pruneEmpty<T extends Record<string, unknown>>(
 
 /**
  * Maps a rendered template into the data-only message the Saya app reads, the
- * same shape samasyav3 sends. Pure; performs no I/O.
+ * same shape samasyav3 sends, plus the Dittofeed message id as dfMessageId so
+ * the app can report an open against this send. Pure; performs no I/O.
  */
 export function toFcmMessage(
   contents: RenderedContents,
+  messageId?: string,
 ): Result<Omit<MulticastMessage, "tokens">, Error> {
   const {
     title,
@@ -202,6 +204,7 @@ export function toFcmMessage(
     params2: action === MobilePushAction.ProductPage ? drugCode : undefined,
     redirectParams:
       action === MobilePushAction.External ? redirectUrl : undefined,
+    dfMessageId: messageId,
   };
   for (const [key, value] of Object.entries(appData)) {
     if (value) {

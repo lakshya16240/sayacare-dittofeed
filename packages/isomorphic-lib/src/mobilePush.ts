@@ -76,7 +76,8 @@ export function toAnalyticsLabel(templateName: string): string | undefined {
 const RESERVED_DATA_KEYS = new Set(["from", "notification", "message_type"]);
 const RESERVED_DATA_PREFIXES = ["google", "gcm"];
 
-// The data keys the Saya app reads, filled from the template's own fields.
+// The data keys the Saya app reads, filled from the template's own fields and
+// the message id.
 const APP_DATA_KEYS = new Set([
   "title",
   "body",
@@ -84,6 +85,7 @@ const APP_DATA_KEYS = new Set([
   "customAction",
   "params2",
   "redirectParams",
+  "dfMessageId",
 ]);
 
 /**
@@ -110,7 +112,7 @@ export function validateMobilePushData(data: string): string | null {
       return `"${key}" is reserved by FCM and cannot be used as a data key.`;
     }
     if (APP_DATA_KEYS.has(key)) {
-      return `"${key}" is set from the template's own fields and cannot be used in Custom Data.`;
+      return `"${key}" is set by Dittofeed and cannot be used in Custom Data.`;
     }
     const lowered = key.toLowerCase();
     if (RESERVED_DATA_PREFIXES.some((p) => lowered.startsWith(p))) {

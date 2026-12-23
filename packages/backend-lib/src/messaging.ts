@@ -2549,7 +2549,7 @@ export async function sendMobilePush(
     });
   }
 
-  const fcmMessageResult = toFcmMessage(contents);
+  const fcmMessageResult = toFcmMessage(contents, messageTags?.messageId);
   if (fcmMessageResult.isErr()) {
     return err({
       type: InternalEventType.BadWorkspaceConfiguration,

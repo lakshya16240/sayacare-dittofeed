@@ -463,7 +463,8 @@ export default function MobilePushEditor({
               <Typography variant="caption" color="text.secondary">
                 Extra keys for the app, merged into the push. Every value must
                 be a string. title, body, imageURL, customAction, params2 and
-                redirectParams come from the fields above.
+                redirectParams come from the fields above, and dfMessageId is
+                the message id.
               </Typography>
               <ReactCodeMirror
                 value={draft.data ?? ""}

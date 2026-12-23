@@ -186,6 +186,15 @@ describe("toFcmMessage", () => {
     ).toBe(true);
   });
 
+  it("sends the Dittofeed message id as dfMessageId", () => {
+    const message = unwrap(toFcmMessage({ title: "T" }, "msg-1"));
+    expect(message.data).toEqual({
+      title: "T",
+      customAction: "home",
+      dfMessageId: "msg-1",
+    });
+  });
+
   it("merges custom data alongside the app's keys", () => {
     const message = unwrap(
       toFcmMessage({ title: "T", data: '{"orderId":"123"}' }),
@@ -197,8 +206,14 @@ describe("toFcmMessage", () => {
     });
   });
 
-  it("rejects custom data keys that the template's own fields set", () => {
-    for (const key of ["title", "imageURL", "customAction", "redirectParams"]) {
+  it("rejects custom data keys that Dittofeed sets", () => {
+    for (const key of [
+      "title",
+      "imageURL",
+      "customAction",
+      "redirectParams",
+      "dfMessageId",
+    ]) {
       expect(toFcmMessage({ title: "T", data: `{"${key}":"x"}` }).isErr()).toBe(
         true,
       );
